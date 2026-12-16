@@ -1,0 +1,206 @@
+#include "history.h"
+#include "storage.h"
+#include "book.h"
+#include "reader.h"
+#include <iostream>
+#include <limits>
+#include <iomanip>
+
+using namespace std;
+
+namespace {
+    const string HISTORY_FILE = "data/history.txt";
+
+    void clearInputBuffer() {
+        if (cin.peek() == '\n') {
+            cin.ignore();
+        }
+    }
+
+    bool readerExists(const string& fullName) {
+        for (const auto& r : loadReaders()) {
+            if (r.fullName == fullName) return true;
+        }
+        return false;
+    }
+
+    bool bookExists(const string& title) {
+        for (const auto& b : loadBooks()) {
+            if (b.title == title) return true;
+        }
+        return false;
+    }
+
+    bool isBookBorrowed(const vector<HistoryRecord>& records, const string& title) {
+        for (const auto& rec : records) {
+            if (rec.bookTitle == title && rec.returnDate.empty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+vector<HistoryRecord> loadHistory() {
+    vector<HistoryRecord> records;
+    if (!fileExists(HISTORY_FILE)) return records;
+
+    for (const auto& line : readAllLines(HISTORY_FILE)) {
+        auto parts = splitLine(line, '|');
+        if (parts.size() < 5) continue;
+
+        HistoryRecord rec;
+        rec.readerName = parts[0];
+        rec.bookTitle = parts[1];
+        rec.issueDate = parts[2];
+        try {
+            rec.days = stoi(parts[3]);
+        }
+        catch (...) {
+            rec.days = 0;
+        }
+        rec.returnDate = parts[4]; // пусто, если книга ещё на руках
+        records.push_back(rec);
+    }
+    return records;
+}
+
+void saveHistory(const vector<HistoryRecord>& records) {
+    vector<string> lines;
+    lines.reserve(records.size());
+    for (const auto& rec : records) {
+        lines.push_back(joinLine({
+            rec.readerName,
+            rec.bookTitle,
+            rec.issueDate,
+            to_string(rec.days),
+            rec.returnDate
+            }, '|'));
+    }
+    writeAllLines(HISTORY_FILE, lines);
+}
+
+void lendBook() {
+    clearInputBuffer();
+
+    string readerName;
+    cout << "Введите ФИО читателя: ";
+    getline(cin, readerName);
+    if (readerName.empty() || !readerExists(readerName)) {
+        cout << "Ошибка: читатель не найден.\n";
+        return;
+    }
+
+    string bookTitle;
+    cout << "Введите название книги: ";
+    getline(cin, bookTitle);
+    if (bookTitle.empty() || !bookExists(bookTitle)) {
+        cout << "Ошибка: книга не найдена в библиотеке.\n";
+        return;
+    }
+
+    auto records = loadHistory();
+    if (isBookBorrowed(records, bookTitle)) {
+        cout << "Ошибка: эта книга сейчас уже выдана другому читателю.\n";
+        return;
+    }
+
+    string issueDate;
+    cout << "Введите дату выдачи (ДД.ММ.ГГГГ): ";
+    getline(cin, issueDate);
+    if (issueDate.empty()) {
+        cout << "Ошибка: дата выдачи не может быть пустой.\n";
+        return;
+    }
+
+    int days = 0;
+    cout << "Введите срок выдачи (в днях): ";
+    if (!(cin >> days) || days <= 0) {
+        cin.clear();
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        cout << "Ошибка: некорректный срок.\n";
+        return;
+    }
+    cin.ignore(numeric_limits<streamsize>::max(), '\n');
+
+    HistoryRecord rec{ readerName, bookTitle, issueDate, days, "" };
+    records.push_back(rec);
+    saveHistory(records);
+
+    cout << "Книга успешно выдана.\n";
+}
+
+void returnBook() {
+    clearInputBuffer();
+
+    string readerName;
+    cout << "Введите ФИО читателя: ";
+    getline(cin, readerName);
+
+    string bookTitle;
+    cout << "Введите название книги: ";
+    getline(cin, bookTitle);
+
+    auto records = loadHistory();
+    for (auto& rec : records) {
+        if (rec.readerName == readerName && rec.bookTitle == bookTitle && rec.returnDate.empty()) {
+            string retDate;
+            cout << "Введите дату возврата (ДД.ММ.ГГГГ): ";
+            getline(cin, retDate);
+            if (retDate.empty()) {
+                cout << "Ошибка: дата возврата не может быть пустой.\n";
+                return;
+            }
+            rec.returnDate = retDate;
+            saveHistory(records);
+            cout << "Возврат оформлен.\n";
+            return;
+        }
+    }
+
+    cout << "Активная выдача с такими данными не найдена.\n";
+}
+
+void listHistory() {
+    auto records = loadHistory();
+    if (records.empty()) {
+        cout << "История выдач пуста.\n";
+        return;
+    }
+
+    cout << left
+        << setw(25) << "Читатель"
+        << setw(25) << "Книга"
+        << setw(14) << "Выдана"
+        << setw(8) << "Срок"
+        << "Возвращена\n";
+    cout << string(85, '-') << "\n";
+
+    for (const auto& rec : records) {
+        cout << left
+            << setw(25) << rec.readerName
+            << setw(25) << rec.bookTitle
+            << setw(14) << rec.issueDate
+            << setw(8) << rec.days
+            << (rec.returnDate.empty() ? "На руках" : rec.returnDate) << "\n";
+    }
+}
+
+void listReaderBooks(const string& readerName) {
+    auto records = loadHistory();
+    bool found = false;
+
+    cout << "Книги на руках у читателя (" << readerName << "):\n";
+    for (const auto& rec : records) {
+        if (rec.readerName == readerName && rec.returnDate.empty()) {
+            cout << " - " << rec.bookTitle
+                << " (выдана: " << rec.issueDate
+                << ", срок: " << rec.days << " дн.)\n";
+            found = true;
+        }
+    }
+
+    if (!found) {
+        cout << "Нет невозвращённых книг.\n";
+    }
+}
